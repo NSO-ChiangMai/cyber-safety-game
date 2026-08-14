@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>เกม AR คิดก่อนคลิก</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root { --yellow:#ffd633; --green:#65ff91; --red:#ff6868; }
+    body {
+      margin:0; min-height:100vh; overflow:hidden;
+      font-family:"Tahoma","Noto Sans Thai",Arial,sans-serif;
+      text-align:center; color:#fff;
+      background:linear-gradient(135deg,#10295e,#37358f 58%,#663bad);
+    }
+    #camera { position:fixed; inset:0; z-index:-3; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+    #camera-overlay { position:fixed; inset:0; z-index:-2; background:rgba(9,26,70,.48); }
+    #hand-canvas { position:fixed; inset:0; z-index:5; width:100%; height:100%; pointer-events:none; }
+    #finger-pointer {
+      position:fixed; z-index:30; display:none; width:48px; height:48px;
+      border:6px solid var(--yellow); border-radius:50%;
+      background:rgba(255,255,255,.35); box-shadow:0 0 22px var(--yellow);
+      transform:translate(-50%,-50%); pointer-events:none;
+    }
+    #game { position:relative; z-index:10; padding:12px 20px 25px; }
+    h1 { margin:0 0 5px; font-size:clamp(27px,3vw,42px); text-shadow:2px 3px 7px #000; }
+    .subtitle { margin:0 0 8px; color:#dceaff; font-size:16px; }
+    .camera-status { display:inline-block; margin-bottom:7px; padding:7px 15px; border-radius:12px; background:rgba(0,0,0,.58); font-size:15px; }
+    .top-bar { display:flex; justify-content:space-between; gap:15px; max-width:1050px; margin:auto; padding:7px 20px; font-size:21px; font-weight:bold; text-shadow:2px 2px 4px #000; }
+    .question {
+      display:inline-flex; align-items:center; justify-content:center;
+      max-width:960px; min-height:76px; margin:6px 10px 12px; padding:13px 32px;
+      border-radius:22px; background:var(--yellow); color:#17213c;
+      font-size:clamp(21px,2.4vw,32px); font-weight:bold;
+      box-shadow:0 7px 20px rgba(0,0,0,.35);
+    }
+    .choices { display:flex; justify-content:center; gap:24px; flex-wrap:wrap; max-width:1100px; margin:10px auto 0; }
+    .choice {
+      display:flex; flex-direction:column; justify-content:center; align-items:center;
+      width:190px; height:190px; padding:14px 12px;
+      border:7px solid #fff; border-radius:50%; background:#fff; color:#17213c;
+      cursor:pointer; transition:.18s; box-shadow:0 7px 20px rgba(0,0,0,.42);
+      font-family:inherit;
+    }
+    .choice:hover,.choice.hand-hover { transform:scale(1.08); border-color:var(--yellow); box-shadow:0 0 30px var(--yellow); }
+    .choice:disabled { cursor:default; }
+    .choice .icon { font-size:55px; line-height:1; margin-bottom:8px; pointer-events:none; }
+    .choice .label { font-size:17px; line-height:1.25; font-weight:bold; pointer-events:none; }
+    #message { min-height:42px; margin-top:17px; font-size:25px; font-weight:bold; text-shadow:2px 2px 5px #000; }
+    #result {
+      position:relative; z-index:10; display:none; max-width:620px; margin:90px auto;
+      padding:42px; border-radius:28px; background:rgba(15,30,78,.92);
+      box-shadow:0 10px 35px rgba(0,0,0,.5);
+    }
+    #result h2 { margin:0 0 10px; font-size:43px; }
+    #result p { font-size:28px; }
+    #result-note { color:#cfe5ff; font-size:20px !important; }
+    #restart { padding:15px 35px; border:0; border-radius:15px; background:var(--yellow); color:#17213c; font-size:23px; font-weight:bold; cursor:pointer; }
+    @media (max-width:900px) {
+      body { overflow:auto; }
+      .choice { width:150px; height:150px; padding:10px; }
+      .choice .icon { font-size:42px; }
+      .choice .label { font-size:14px; }
+      .top-bar { font-size:17px; padding:5px; }
+      .question { min-height:65px; }
+    }
+  </style>
+</head>
+<body>
+  <video id="camera" autoplay playsinline muted></video>
+  <div id="camera-overlay"></div>
+  <canvas id="hand-canvas"></canvas>
+  <div id="finger-pointer"></div>
+
+  <main id="game">
+    <h1>เกม AR “คิดก่อนคลิก”</h1>
+    <p class="subtitle">Digital for All • Data for Life</p>
+    <div class="camera-status" id="camera-status">กำลังตรวจสอบกล้อง...</div>
+    <div class="top-bar">
+      <div>ข้อที่ <span id="question-number">1</span> / 10</div>
+      <div>⏳ <span id="time">20</span> วินาที</div>
+      <div>คะแนน: <span id="score">0</span></div>
+    </div>
+    <div class="question" id="question-text"></div>
+    <div class="choices" id="choices"></div>
+    <div id="message">ใช้เมาส์หรือนิ้วชี้ค้างบนคำตอบ</div>
+  </main>
+
+  <section id="result">
+    <h2>จบเกมแล้ว 🎉</h2>
+    <p>คะแนนของคุณ</p>
+    <p><strong><span id="final-score">0</span> / 100 คะแนน</strong></p>
+    <p id="result-note"></p>
+    <button id="restart" onclick="restartGame()">เล่นอีกครั้ง</button>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script>
+    const questionBank = [
+      {
+        question:"เมื่อได้รับลิงก์แปลกจากคนไม่รู้จัก ควรทำอย่างไร?",
+        choices:[
+          {icon:"🔍",label:"ตรวจสอบผู้ส่ง",correct:true},
+          {icon:"👆",label:"กดลิงก์ทันที"},
+          {icon:"📤",label:"ส่งต่อให้เพื่อน"},
+          {icon:"🔑",label:"กรอกรหัสผ่าน"}
+        ]
+      },
+      {
+        question:"ข้อมูลใดไม่ควรบอกผู้อื่น?",
+        choices:[
+          {icon:"🔐",label:"รหัส OTP",correct:true},
+          {icon:"🎨",label:"สีที่ชอบ"},
+          {icon:"🎵",label:"เพลงที่ชอบ"},
+          {icon:"😊",label:"ชื่อเล่น"}
+        ]
+      },
+      {
+        question:"รหัสผ่านใดปลอดภัยที่สุด?",
+        choices:[
+          {icon:"🛡️",label:"Mango!River27#",correct:true},
+          {icon:"🔢",label:"123456"},
+          {icon:"👤",label:"dao1997"},
+          {icon:"🔓",label:"password"}
+        ]
+      },
+      {
+        question:"วิธีใดช่วยเพิ่มความปลอดภัยให้บัญชีออนไลน์?",
+        choices:[
+          {icon:"✅",label:"ยืนยันตัวตน 2 ขั้นตอน",correct:true},
+          {icon:"♻️",label:"ใช้รหัสเดียวทุกบัญชี"},
+          {icon:"🗣️",label:"บอกรหัสให้เพื่อน"},
+          {icon:"📝",label:"ติดรหัสไว้หน้าจอ"}
+        ]
+      },
+      {
+        question:"เมื่อ AI ให้ข้อมูลหรือคำตอบมาแล้ว ควรทำอย่างไร?",
+        choices:[
+          {icon:"🔎",label:"ตรวจสอบกับแหล่งที่เชื่อถือได้",correct:true},
+          {icon:"🤖",label:"เชื่อทันที"},
+          {icon:"📢",label:"แชร์ทันที"},
+          {icon:"🙈",label:"ใช้โดยไม่อ่าน"}
+        ]
+      },
+      {
+        question:"ก่อนแชร์ข่าวบนสื่อออนไลน์ควรทำอย่างไร?",
+        choices:[
+          {icon:"📰",label:"ตรวจสอบแหล่งข่าวและวันที่",correct:true},
+          {icon:"🔠",label:"อ่านเฉพาะพาดหัว"},
+          {icon:"👍",label:"ดูจำนวนไลก์"},
+          {icon:"👥",label:"แชร์ตามเพื่อน"}
+        ]
+      },
+      {
+        question:"แหล่งข้อมูลใดน่าเชื่อถือที่สุด?",
+        choices:[
+          {icon:"🏛️",label:"เว็บไซต์หน่วยงานเจ้าของข้อมูล",correct:true},
+          {icon:"💬",label:"ข้อความส่งต่อ"},
+          {icon:"🗯️",label:"ความคิดเห็นใต้โพสต์"},
+          {icon:"❓",label:"โพสต์ไม่มีที่มา"}
+        ]
+      },
+      {
+        question:"หากต้องใช้ Wi‑Fi สาธารณะ ควรปฏิบัติอย่างไร?",
+        choices:[
+          {icon:"🚫",label:"เลี่ยงส่งข้อมูลสำคัญ",correct:true},
+          {icon:"🏦",label:"ทำธุรกรรมการเงิน"},
+          {icon:"🔑",label:"กรอกรหัสสำคัญ"},
+          {icon:"📴",label:"ปิดระบบป้องกัน"}
+        ]
+      },
+      {
+        question:"เมื่อพบ QR Code ที่ไม่ทราบแหล่งที่มา ควรทำอย่างไร?",
+        choices:[
+          {icon:"🔍",label:"ตรวจสอบที่มาก่อนสแกน",correct:true},
+          {icon:"📱",label:"สแกนทันที"},
+          {icon:"🧪",label:"ส่งให้เพื่อนลอง"},
+          {icon:"⌨️",label:"กรอกข้อมูลทันที"}
+        ]
+      },
+      {
+        question:"ก่อนเปรียบเทียบข้อมูลสถิติสองชุด ควรตรวจสอบอะไร?",
+        choices:[
+          {icon:"📊",label:"ปี หน่วย และแหล่งที่มา",correct:true},
+          {icon:"🎨",label:"สีของตาราง"},
+          {icon:"🖼️",label:"จำนวนรูปภาพ"},
+          {icon:"📁",label:"ชื่อไฟล์สั้นหรือยาว"}
+        ]
+      }
+    ];
+
+    let questions=[], currentQuestion=0, score=0, timeLeft=20, timer, answered=false;
+    let selectedByHand=null, handStartTime=0;
+    const holdTime=900;
+    const video=document.getElementById("camera");
+    const canvas=document.getElementById("hand-canvas");
+    const ctx=canvas.getContext("2d");
+    const fingerPointer=document.getElementById("finger-pointer");
+    const cameraStatus=document.getElementById("camera-status");
+
+    function shuffle(items){ return [...items].sort(()=>Math.random()-.5); }
+    function startGame(){
+      questions=shuffle(questionBank); currentQuestion=0; score=0;
+      document.getElementById("score").textContent=score;
+      document.getElementById("game").style.display="block";
+      document.getElementById("result").style.display="none";
+      showQuestion();
+    }
+    function showQuestion(){
+      clearInterval(timer); resetHandSelection(); answered=false; timeLeft=20;
+      const q=questions[currentQuestion];
+      document.getElementById("question-number").textContent=currentQuestion+1;
+      document.getElementById("question-text").textContent=q.question;
+      document.getElementById("time").textContent=timeLeft;
+      const msg=document.getElementById("message");
+      msg.textContent="ใช้เมาส์หรือนิ้วชี้ค้างบนคำตอบ"; msg.style.color="white";
+      const box=document.getElementById("choices"); box.innerHTML="";
+      shuffle(q.choices).forEach(item=>{
+        const button=document.createElement("button"); button.className="choice";
+        button.innerHTML=`<span class="icon">${item.icon}</span><span class="label">${item.label}</span>`;
+        button.onclick=()=>checkAnswer(Boolean(item.correct),button);
+        box.appendChild(button);
+      });
+      timer=setInterval(()=>{
+        timeLeft--; document.getElementById("time").textContent=timeLeft;
+        if(timeLeft<=0){
+          clearInterval(timer); answered=true; disableChoices();
+          const correct=q.choices.find(x=>x.correct);
+          msg.textContent="หมดเวลา! คำตอบคือ “"+correct.label+"”"; msg.style.color="var(--yellow)";
+          setTimeout(nextQuestion,1800);
+        }
+      },1000);
+    }
+    function checkAnswer(isCorrect,button){
+      if(answered||button.disabled)return; resetHandSelection();
+      const msg=document.getElementById("message");
+      if(isCorrect){
+        answered=true; clearInterval(timer); score+=10;
+        document.getElementById("score").textContent=score;
+        button.style.borderColor="var(--green)"; msg.textContent="ถูกต้อง! 🎉"; msg.style.color="var(--green)";
+        disableChoices(); setTimeout(nextQuestion,1200);
+      }else{
+        button.style.borderColor="var(--red)"; button.disabled=true;
+        msg.textContent="ยังไม่ถูก ลองอีกครั้ง"; msg.style.color="#ffd1d1";
+      }
+    }
+    function disableChoices(){ document.querySelectorAll(".choice").forEach(b=>b.disabled=true); }
+    function nextQuestion(){ currentQuestion++; currentQuestion<questions.length?showQuestion():finishGame(); }
+    function finishGame(){
+      clearInterval(timer); resetHandSelection();
+      document.getElementById("game").style.display="none";
+      document.getElementById("result").style.display="block";
+      document.getElementById("final-score").textContent=score;
+      document.getElementById("result-note").textContent=score>=80?"ยอดเยี่ยม! คุณรู้เท่าทันโลกดิจิทัล":score>=60?"ทำได้ดี ลองเล่นอีกครั้งเพื่อทบทวน":"ลองอีกครั้ง แล้วจำหลักคิดก่อนคลิกให้แม่นขึ้น";
+    }
+    function restartGame(){ startGame(); }
+    function resizeCanvas(){ canvas.width=innerWidth; canvas.height=innerHeight; }
+    addEventListener("resize",resizeCanvas); resizeCanvas();
+    function resetHandSelection(){
+      document.querySelectorAll(".choice").forEach(b=>b.classList.remove("hand-hover"));
+      selectedByHand=null; handStartTime=0; fingerPointer.style.background="rgba(255,255,255,.35)";
+    }
+    function moveFingerPointer(x,y){
+      fingerPointer.style.display="block"; fingerPointer.style.left=x+"px"; fingerPointer.style.top=y+"px";
+      const el=document.elementFromPoint(x,y); const choice=el?el.closest(".choice"):null;
+      if(!choice||choice.disabled||answered){ resetHandSelection(); return; }
+      if(selectedByHand!==choice){ resetHandSelection(); selectedByHand=choice; handStartTime=Date.now(); choice.classList.add("hand-hover"); }
+      const progress=Math.min((Date.now()-handStartTime)/holdTime,1);
+      fingerPointer.style.background=`conic-gradient(var(--green) ${progress*360}deg,rgba(255,255,255,.35) 0deg)`;
+      if(progress>=1){ const target=selectedByHand; resetHandSelection(); if(target)target.click(); }
+    }
+    function onHandResults(results){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if(results.multiHandLandmarks&&results.multiHandLandmarks.length){
+        const landmarks=results.multiHandLandmarks[0];
+        ctx.save(); ctx.translate(canvas.width,0); ctx.scale(-1,1);
+        drawConnectors(ctx,landmarks,HAND_CONNECTIONS,{color:"#65ff91",lineWidth:4});
+        drawLandmarks(ctx,landmarks,{color:"#ffd633",lineWidth:2,radius:4}); ctx.restore();
+        const tip=landmarks[8]; moveFingerPointer((1-tip.x)*innerWidth,tip.y*innerHeight);
+      }else{ fingerPointer.style.display="none"; resetHandSelection(); }
+    }
+    async function startCamera(){
+      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+        cameraStatus.textContent="ไม่พบกล้อง — ยังใช้เมาส์เล่นได้"; cameraStatus.style.color="var(--yellow)"; return;
+      }
+      try{
+        const hands=new Hands({locateFile:file=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:.65,minTrackingConfidence:.65});
+        hands.onResults(onHandResults);
+        const camera=new Camera(video,{onFrame:async()=>{await hands.send({image:video});},width:1280,height:720});
+        await camera.start(); cameraStatus.textContent="กล้องพร้อม — ชี้นิ้วค้างบนคำตอบ"; cameraStatus.style.color="var(--green)";
+      }catch(error){ cameraStatus.textContent="เปิดกล้องไม่ได้ — ยังใช้เมาส์เล่นได้"; cameraStatus.style.color="var(--yellow)"; console.error(error); }
+    }
+    startGame(); startCamera();
+  </script>
+</body>
+</html>
